@@ -96,6 +96,8 @@ input[type=range]{width:100%;accent-color:var(--accent);margin:0}
 .cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--ink);z-index:2;pointer-events:none}
 .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .scale{font-size:11px;color:var(--muted)}
+.wm-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.wm img{width:100%;height:auto;border-radius:10px;border:1px solid var(--line);background:#fff;display:block}
 .empty{background:var(--surface);border:1px dashed var(--line);border-radius:14px;padding:20px;text-align:center;color:var(--muted)}
 .err{color:var(--wet)}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);width:min(520px,calc(100vw - 32px));padding:16px}
@@ -136,7 +138,18 @@ footer a{color:var(--muted)}
 
   <div id="main"></div>
 
-  <footer>出典：<a href="https://www.jma.go.jp/bosai/amedas/" target="_blank" rel="noopener">気象庁ホームページ（アメダス）</a>を加工して表示。地図は<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>。速報値のため後で修正されることがあります。</footer>
+  <section class="card wm" id="wm">
+    <div class="card-head"><div><h2 style="margin:0;font-size:16px">天気図</h2><div class="sub" id="wmTime">読み込み中…</div></div></div>
+    <div class="wm-tabs" role="group" aria-label="天気図の時刻">
+      <button class="chip" type="button" data-k="now" aria-pressed="true">いま</button>
+      <button class="chip" type="button" data-k="ft24" aria-pressed="false">24時間後</button>
+      <button class="chip" type="button" data-k="ft48" aria-pressed="false">48時間後</button>
+    </div>
+    <a id="wmLink" target="_blank" rel="noopener"><img id="wmImg" alt="気象庁の天気図" width="600" height="581"></a>
+    <div class="sub">気象庁の地上天気図です。「いま」は最新の実況、24・48時間後は予想図。画像を押すと大きく開きます。</div>
+  </section>
+
+  <footer>出典：<a href="https://www.jma.go.jp/bosai/amedas/" target="_blank" rel="noopener">気象庁ホームページ（アメダス）</a>を加工して表示。天気図は<a href="https://www.jma.go.jp/bosai/weather_map/" target="_blank" rel="noopener">気象庁 天気図</a>。地図は<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>。速報値のため後で修正されることがあります。</footer>
 </div>
 
 <dialog id="dlg">
@@ -516,7 +529,33 @@ async function search(){
 $("hangTime").value = store.get("hang", "07:30");
 $("hangTime").addEventListener("change", () => { store.set("hang", $("hangTime").value); if(latest) renderMain(); });
 $("reload").onclick = refresh;
-document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible" && places.length) refresh(); });
+
+/* ---------- 天気図 ---------- */
+const WMAP = "https://www.jma.go.jp/bosai/weather_map/data";
+let wmList = null, wmKey = store.get("wmKey", "now");
+function wmTimeText(file, k){
+  const b = (file.split("_")[6] || "");   // 基準時刻（UTC）
+  const t = new Date(Date.UTC(+b.slice(0,4), +b.slice(4,6)-1, +b.slice(6,8), +b.slice(8,10)) + (k === "ft24" ? 24 : k === "ft48" ? 48 : 0) * 3600e3);
+  if(isNaN(t)) return "";
+  const j = jst(t), w = "日月火水木金土"[new Date(t.getTime() + 9*3600e3).getUTCDay()];
+  return `${j.mo}月${j.d}日（${w}）${j.h}時の${k === "now" ? "実況" : "予想"}`;
+}
+function paintWmap(){
+  document.querySelectorAll("#wm .wm-tabs .chip").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === wmKey));
+  const arr = wmList?.near?.[wmKey];
+  if(!arr?.length){ $("wmTime").textContent = "天気図を読み込めませんでした"; return; }
+  const f = arr[arr.length - 1], url = `${WMAP}/png/${f}`;
+  $("wmImg").src = url; $("wmLink").href = url;
+  $("wmTime").textContent = wmTimeText(f, wmKey);
+}
+async function loadWmap(){
+  try{ wmList = await (await fetch(`${WMAP}/list.json`, {cache:"no-cache"})).json(); }catch(e){ wmList = null; }
+  paintWmap();
+}
+document.querySelectorAll("#wm .wm-tabs .chip").forEach(b => b.onclick = () => { wmKey = b.dataset.k; store.set("wmKey", wmKey); paintWmap(); });
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible"){ loadWmap(); if(places.length) refresh(); } });
+$("reload").addEventListener("click", loadWmap);
+loadWmap();
 refresh();
 
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
