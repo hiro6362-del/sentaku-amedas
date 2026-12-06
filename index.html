@@ -140,13 +140,9 @@ footer a{color:var(--muted)}
 
   <section class="card wm" id="wm">
     <div class="card-head"><div><h2 style="margin:0;font-size:16px">天気図</h2><div class="sub" id="wmTime">読み込み中…</div></div></div>
-    <div class="wm-tabs" role="group" aria-label="天気図の時刻">
-      <button class="chip" type="button" data-k="now" aria-pressed="true">いま</button>
-      <button class="chip" type="button" data-k="ft24" aria-pressed="false">24時間後</button>
-      <button class="chip" type="button" data-k="ft48" aria-pressed="false">48時間後</button>
-    </div>
+    <div class="wm-tabs" id="wmTabs" role="group" aria-label="天気図の時刻"></div>
     <a id="wmLink" target="_blank" rel="noopener"><img id="wmImg" alt="気象庁の天気図" width="600" height="581"></a>
-    <div class="sub">気象庁の地上天気図です。「いま」は最新の実況、24・48時間後は予想図。画像を押すと大きく開きます。</div>
+    <div class="sub">気象庁の地上天気図です。過去24時間は6時間ごとの実況、24・48時間後は予想図。画像を押すと大きく開きます。</div>
   </section>
 
   <footer>出典：<a href="https://www.jma.go.jp/bosai/amedas/" target="_blank" rel="noopener">気象庁ホームページ（アメダス）</a>を加工して表示。天気図は<a href="https://www.jma.go.jp/bosai/weather_map/" target="_blank" rel="noopener">気象庁 天気図</a>。地図は<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>。速報値のため後で修正されることがあります。</footer>
@@ -532,27 +528,39 @@ $("reload").onclick = refresh;
 
 /* ---------- 天気図 ---------- */
 const WMAP = "https://www.jma.go.jp/bosai/weather_map/data";
-let wmList = null, wmKey = store.get("wmKey", "now");
-function wmTimeText(file, k){
-  const b = (file.split("_")[6] || "");   // 基準時刻（UTC）
-  const t = new Date(Date.UTC(+b.slice(0,4), +b.slice(4,6)-1, +b.slice(6,8), +b.slice(8,10)) + (k === "ft24" ? 24 : k === "ft48" ? 48 : 0) * 3600e3);
-  if(isNaN(t)) return "";
-  const j = jst(t), w = "日月火水木金土"[new Date(t.getTime() + 9*3600e3).getUTCDay()];
-  return `${j.mo}月${j.d}日（${w}）${j.h}時の${k === "now" ? "実況" : "予想"}`;
+let wmFrames = [], wmKey = 0;   // wmKey: いまからの時間差（-24〜+48）
+function wmBase(file){ const b = file.split("_")[6] || ""; return Date.UTC(+b.slice(0,4), +b.slice(4,6)-1, +b.slice(6,8), +b.slice(8,10)); }
+function wmTimeText(t, fc){
+  const j = jst(new Date(t)), w = "日月火水木金土"[new Date(t + 9*3600e3).getUTCDay()];
+  return `${j.mo}月${j.d}日（${w}）${j.h}時の${fc ? "予想" : "実況"}`;
 }
 function paintWmap(){
-  document.querySelectorAll("#wm .wm-tabs .chip").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === wmKey));
-  const arr = wmList?.near?.[wmKey];
-  if(!arr?.length){ $("wmTime").textContent = "天気図を読み込めませんでした"; return; }
-  const f = arr[arr.length - 1], url = `${WMAP}/png/${f}`;
+  const box = $("wmTabs");
+  if(!wmFrames.length){ box.innerHTML = ""; $("wmTime").textContent = "天気図を読み込めませんでした"; return; }
+  if(!wmFrames.some(f => f.k === wmKey)) wmKey = 0;
+  box.innerHTML = wmFrames.map(f => `<button class="chip" type="button" data-k="${f.k}" aria-pressed="${f.k === wmKey}">${f.k === 0 ? "いま" : f.k < 0 ? `${-f.k}時間前` : `${f.k}時間後`}</button>`).join("");
+  box.querySelectorAll(".chip").forEach(b => b.onclick = () => { wmKey = +b.dataset.k; paintWmap(); });
+  const f = wmFrames.find(f => f.k === wmKey), url = `${WMAP}/png/${f.file}`;
   $("wmImg").src = url; $("wmLink").href = url;
-  $("wmTime").textContent = wmTimeText(f, wmKey);
+  $("wmTime").textContent = wmTimeText(f.t, f.k > 0);
 }
 async function loadWmap(){
-  try{ wmList = await (await fetch(`${WMAP}/list.json`, {cache:"no-cache"})).json(); }catch(e){ wmList = null; }
+  wmFrames = [];
+  try{
+    const near = (await (await fetch(`${WMAP}/list.json`, {cache:"no-cache"})).json()).near;
+    const now = near.now.map(file => ({file, t: wmBase(file)})).filter(f => !isNaN(f.t)).sort((a, b) => a.t - b.t);
+    const last = now[now.length - 1];
+    for(const h of [-24, -18, -12, -6, 0]){
+      const f = now.find(f => f.t === last.t + h * 3600e3);   // 6時間ごとの実況
+      if(f) wmFrames.push({k: h, file: f.file, t: f.t});
+    }
+    for(const h of [24, 48]){
+      const file = near["ft" + h]?.at(-1);
+      if(file) wmFrames.push({k: h, file, t: wmBase(file) + h * 3600e3});
+    }
+  }catch(e){}
   paintWmap();
 }
-document.querySelectorAll("#wm .wm-tabs .chip").forEach(b => b.onclick = () => { wmKey = b.dataset.k; store.set("wmKey", wmKey); paintWmap(); });
 document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible"){ loadWmap(); if(places.length) refresh(); } });
 $("reload").addEventListener("click", loadWmap);
 loadWmap();
