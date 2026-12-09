@@ -96,7 +96,7 @@ input[type=range]{width:100%;accent-color:var(--accent);margin:0}
 .cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--ink);z-index:2;pointer-events:none}
 .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .scale{font-size:11px;color:var(--muted)}
-.wm-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.wm-sel{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface);width:100%;font-size:16px}
 .wm img{width:100%;height:auto;border-radius:10px;border:1px solid var(--line);background:#fff;display:block}
 .empty{background:var(--surface);border:1px dashed var(--line);border-radius:14px;padding:20px;text-align:center;color:var(--muted)}
 .err{color:var(--wet)}
@@ -140,7 +140,7 @@ footer a{color:var(--muted)}
 
   <section class="card wm" id="wm">
     <div class="card-head"><div><h2 style="margin:0;font-size:16px">天気図</h2><div class="sub" id="wmTime">読み込み中…</div></div></div>
-    <div class="wm-tabs" id="wmTabs" role="group" aria-label="天気図の時刻"></div>
+    <select id="wmSel" class="wm-sel" aria-label="天気図の時刻"></select>
     <a id="wmLink" target="_blank" rel="noopener"><img id="wmImg" alt="気象庁の天気図" width="600" height="581"></a>
     <div class="sub">気象庁の地上天気図です。過去24時間は6時間ごとの実況、24・48時間後は予想図。画像を押すと大きく開きます。</div>
   </section>
@@ -535,11 +535,12 @@ function wmTimeText(t, fc){
   return `${j.mo}月${j.d}日（${w}）${j.h}時の${fc ? "予想" : "実況"}`;
 }
 function paintWmap(){
-  const box = $("wmTabs");
+  const box = $("wmSel");
   if(!wmFrames.length){ box.innerHTML = ""; $("wmTime").textContent = "天気図を読み込めませんでした"; return; }
   if(!wmFrames.some(f => f.k === wmKey)) wmKey = 0;
-  box.innerHTML = wmFrames.map(f => `<button class="chip" type="button" data-k="${f.k}" aria-pressed="${f.k === wmKey}">${f.k === 0 ? "いま" : f.k < 0 ? `${-f.k}時間前` : `${f.k}時間後`}</button>`).join("");
-  box.querySelectorAll(".chip").forEach(b => b.onclick = () => { wmKey = +b.dataset.k; paintWmap(); });
+  box.innerHTML = wmFrames.map(f => `<option value="${f.k}">${f.k === 0 ? "いま" : f.k < 0 ? `${-f.k}時間前` : `${f.k}時間後`}（${wmTimeText(f.t, f.k > 0)}）</option>`).join("");
+  box.value = wmKey;
+  box.onchange = () => { wmKey = +box.value; paintWmap(); };
   const f = wmFrames.find(f => f.k === wmKey), url = `${WMAP}/png/${f.file}`;
   $("wmImg").src = url; $("wmLink").href = url;
   $("wmTime").textContent = wmTimeText(f.t, f.k > 0);
